@@ -21,7 +21,7 @@ else:
 def clean_youtube_url(url):
     match = re.search(r'(?:v=|\/|youtu\.be\/|live\/|shorts\/)([0-9A-Za-z_-]{11})', url)
     if match:
-        return f"https://youtube.com{match.group(1)}"
+        return "https://youtube.com" + match.group(1)
     return None
 
 # सीधे YouTube URL से Gemini द्वारा लेक्चर निचोड़ने का फंक्शन
