@@ -1,9 +1,9 @@
 import streamlit as st
 from youtube_transcript_api import YouTubeTranscriptApi
-from urllib.parse import urlparse, parse_qs
 import google.generativeai as genai
+import re
 
-# पेज का सेटअप (मोबाइल और लैपटॉप दोनों के लिए बेस्ट)
+# पेज का सेटअप
 st.set_page_config(page_title="Lecture Nichod AI", page_icon="🧠", layout="wide")
 
 st.title("🧠 Lecture Nichod AI")
@@ -16,24 +16,14 @@ with st.sidebar:
     st.markdown("[फ्री API Key यहाँ से बनाएं (Google AI Studio)](https://google.com)")
     st.info("💡 टिप: YouTube लेक्चर में Captions (CC) ऑन होने चाहिए।")
 
-# YouTube Video ID निकालने का फंक्शन
+# हर तरह के YouTube Link (Live, Mobile Share, Shorts) से Video ID निकालने का नया फंक्शन
 def get_video_id(url):
-    parsed_url = urlparse(url)
-    if parsed_url.hostname == 'youtu.be':
-        return parsed_url.path[1:]
-    if parsed_url.hostname in ('https://youtube.com', 'youtube.com', 'https://youtube.com'):
-        if parsed_url.path == '/watch':
-            return parse_qs(parsed_url.query)['v'][0]
-        if parsed_url.path[:7] == '/embed/':
-            return parsed_url.path.split('/')[2]
-        if parsed_url.path[:3] == '/v/':
-            return parsed_url.path.split('/')[2]
-    return None
+    match = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', url)
+    return match.group(1) if match else None
 
-# लेक्चर की पूरी ट्रांसक्रिप्ट (बातें) निकालने का फंक्शन
+# लेक्चर की पूरी ट्रांसक्रिप्ट निकालने का फंक्शन
 def fetch_transcript(video_id):
     try:
-        # हिंदी और इंग्लिश दोनों सबटाइटल्स चेक करेगा
         transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['hi', 'en'])
         full_text = " ".join([item['text'] for item in transcript_list])
         return full_text
@@ -43,7 +33,6 @@ def fetch_transcript(video_id):
 # AI से लेक्चर का निचोड़ निकालने का फंक्शन
 def analyze_lecture(transcript, task_prompt, api_key):
     genai.configure(api_key=api_key)
-    # Gemini 2.5 Flash बड़े से बड़े लेक्चर को एक बार में पढ़ सकता है
     model = genai.GenerativeModel('gemini-2.5-flash')
     full_prompt = f"""
     तुम एक एक्सपर्ट टीचर हो। नीचे एक लंबे लेक्चर की पूरी ट्रांसक्रिप्ट दी गई है। 
@@ -131,4 +120,3 @@ if 'transcript' in st.session_state:
                     prompt = f"लेक्चर के आधार पर छात्र के इस डाउट को बहुत सरल भाषा और उदाहरण के साथ समझाओ: {user_doubt}"
                     answer = analyze_lecture(st.session_state['transcript'], prompt, api_key)
                     st.info(answer)
-      
