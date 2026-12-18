@@ -9,12 +9,13 @@ st.set_page_config(page_title="Lecture Nichod AI", page_icon="🧠", layout="wid
 st.title("🧠 Lecture Nichod AI")
 st.caption("8-10 घंटे के लेक्चर को निचोड़ कर 30 मिनट के कम्प्लीट नोट्स, ट्रिक्स और क्विज़ बनाएं!")
 
-# साइडबार में API Key
-with st.sidebar:
-    st.header("⚙️ सेटिंग्स")
-    api_key = st.text_input("अपनी Google Gemini API Key डालें:", type="password")
-    st.markdown("[फ्री API Key यहाँ से बनाएं](https://google.com)")
-    st.success("✨ यह सीधे YouTube वीडियो को सुनकर और देखकर नोट्स बनाता है (Captions की ज़रूरत नहीं)!")
+# अपने आप Secrets से API Key उठाने की सेटिंग
+if "GEMINI_API_KEY" in st.secrets:
+    api_key = st.secrets["GEMINI_API_KEY"]
+else:
+    with st.sidebar:
+        st.header("⚙️ सेटिंग्स")
+        api_key = st.text_input("अपनी Google Gemini API Key डालें:", type="password")
 
 # हर तरह के YouTube Link को सही करने का 100% पक्का फंक्शन
 def clean_youtube_url(url):
@@ -52,7 +53,7 @@ youtube_url = st.text_input("🔗 YouTube लेक्चर का लिंक
 
 if st.button("🚀 लेक्चर को निचोड़ें (Extract All Details)", type="primary"):
     if not api_key:
-        st.error("⚠️ कृपया पहले बाईं तरफ (Sidebar) में अपनी Gemini API Key डालें!")
+        st.error("⚠️ कृपया पहले Streamlit Secrets या Sidebar में अपनी Gemini API Key डालें!")
     elif not youtube_url:
         st.error("⚠️ कृपया YouTube लेक्चर का लिंक पेस्ट करें!")
     else:
@@ -61,7 +62,7 @@ if st.button("🚀 लेक्चर को निचोड़ें (Extract A
             st.error("❌ यह सही YouTube लिंक नहीं लग रहा है। कृपया दोबारा चेक करें।")
         else:
             st.session_state['clean_url'] = clean_url
-            st.success(f"✅ वीडियो लिंक तैयार है! अब नीचे दिए गए किसी भी बटन पर क्लिक करके नोट्स, ट्रिक्स या क्विज़ निकालें।")
+            st.success("✅ वीडियो लिंक तैयार है! अब नीचे दिए गए किसी भी बटन पर क्लिक करके नोट्स, ट्रिक्स या क्विज़ निकालें।")
 
 # अगर लिंक सेट हो गया है, तो 4 टैब्स दिखाएं
 if 'clean_url' in st.session_state:
@@ -127,3 +128,4 @@ if 'clean_url' in st.session_state:
                         st.info(answer)
                     except Exception as e:
                         st.error(f"एरर आया: {e}")
+                
