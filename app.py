@@ -1,6 +1,6 @@
 import streamlit as st
-from youtube_transcript_api import YouTubeTranscriptApi
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 import re
 
 # पेज का सेटअप
@@ -9,41 +9,42 @@ st.set_page_config(page_title="Lecture Nichod AI", page_icon="🧠", layout="wid
 st.title("🧠 Lecture Nichod AI")
 st.caption("8-10 घंटे के लेक्चर को निचोड़ कर 30 मिनट के कम्प्लीट नोट्स, ट्रिक्स और क्विज़ बनाएं!")
 
-# साइडबार में API Key और सेटिंग्स
+# साइडबार में API Key
 with st.sidebar:
     st.header("⚙️ सेटिंग्स")
     api_key = st.text_input("अपनी Google Gemini API Key डालें:", type="password")
-    st.markdown("[फ्री API Key यहाँ से बनाएं (Google AI Studio)](https://google.com)")
-    st.info("💡 टिप: YouTube लेक्चर में Captions (CC) ऑन होने चाहिए।")
+    st.markdown("[फ्री API Key यहाँ से बनाएं](https://google.com)")
+    st.success("✨ यह सीधे YouTube वीडियो को सुनकर और देखकर नोट्स बनाता है (Captions की ज़रूरत नहीं)!")
 
-# हर तरह के YouTube Link (Live, Mobile Share, Shorts) से Video ID निकालने का नया फंक्शन
-def get_video_id(url):
-    match = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', url)
-    return match.group(1) if match else None
+# हर तरह के YouTube Link को सही करने का 100% पक्का फंक्शन
+def clean_youtube_url(url):
+    match = re.search(r'(?:v=|\/|youtu\.be\/|live\/|shorts\/)([0-9A-Za-z_-]{11})', url)
+    if match:
+        return f"https://youtube.com{match.group(1)}"
+    return None
 
-# लेक्चर की पूरी ट्रांसक्रिप्ट निकालने का फंक्शन
-def fetch_transcript(video_id):
-    try:
-        transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=['hi', 'en'])
-        full_text = " ".join([item['text'] for item in transcript_list])
-        return full_text
-    except Exception as e:
-        return None
-
-# AI से लेक्चर का निचोड़ निकालने का फंक्शन
-def analyze_lecture(transcript, task_prompt, api_key):
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel('gemini-2.5-flash')
+# सीधे YouTube URL से Gemini द्वारा लेक्चर निचोड़ने का फंक्शन
+def analyze_youtube_directly(clean_url, task_prompt, api_key):
+    client = genai.Client(api_key=api_key)
+    
     full_prompt = f"""
-    तुम एक एक्सपर्ट टीचर हो। नीचे एक लंबे लेक्चर की पूरी ट्रांसक्रिप्ट दी गई है। 
+    तुम एक एक्सपर्ट NEET/JEE टीचर हो। इस YouTube लेक्चर को पूरा ध्यान से देखो और सुनो। 
     तुम्हें इस लेक्चर की एक भी बारीक डिटेल, कॉन्सेप्ट, एक्सेप्शन (अपवाद) या फॉर्मूला छोड़े बिना इसे आसान Hinglish (हिंदी + इंग्लिश टर्म्स) में तैयार करना है।
     
     निर्देश: {task_prompt}
-    
-    लेक्चर ट्रांसक्रिप्ट:
-    {transcript}
     """
-    response = model.generate_content(full_prompt)
+    
+    response = client.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=types.Content(
+            parts=[
+                types.Part(
+                    file_data=types.FileData(file_uri=clean_url)
+                ),
+                types.Part(text=full_prompt)
+            ]
+        )
+    )
     return response.text
 
 # मुख्य स्क्रीन इनपुट
@@ -55,21 +56,15 @@ if st.button("🚀 लेक्चर को निचोड़ें (Extract A
     elif not youtube_url:
         st.error("⚠️ कृपया YouTube लेक्चर का लिंक पेस्ट करें!")
     else:
-        video_id = get_video_id(youtube_url)
-        if not video_id:
+        clean_url = clean_youtube_url(youtube_url)
+        if not clean_url:
             st.error("❌ यह सही YouTube लिंक नहीं लग रहा है। कृपया दोबारा चेक करें।")
         else:
-            with st.spinner("⏳ लेक्चर की सारी बातें निकाली जा रही हैं (10 घंटे के लेक्चर में 15-20 सेकंड लग सकते हैं)..."):
-                transcript = fetch_transcript(video_id)
-                
-                if not transcript:
-                    st.error("❌ इस वीडियो के सबटाइटल्स (Captions) उपलब्ध नहीं हैं। कोई ऐसा लेक्चर चुनें जिसमें CC उपलब्ध हो।")
-                else:
-                    st.session_state['transcript'] = transcript
-                    st.success(f"✅ लेक्चर सफलतापूर्वक पढ़ लिया गया! (कुल शब्द: {len(transcript.split())})")
+            st.session_state['clean_url'] = clean_url
+            st.success(f"✅ वीडियो लिंक तैयार है! अब नीचे दिए गए किसी भी बटन पर क्लिक करके नोट्स, ट्रिक्स या क्विज़ निकालें।")
 
-# अगर लेक्चर लोड हो गया है, तो 4 टैब्स दिखाएं
-if 'transcript' in st.session_state:
+# अगर लिंक सेट हो गया है, तो 4 टैब्स दिखाएं
+if 'clean_url' in st.session_state:
     tab1, tab2, tab3, tab4 = st.tabs([
         "📖 कम्प्लीट नोट्स", 
         "⚡ फॉर्मूला और ट्रिक्स", 
@@ -80,10 +75,13 @@ if 'transcript' in st.session_state:
     with tab1:
         st.subheader("पूरे लेक्चर के विस्तृत नोट्स")
         if st.button("नोट्स जनरेट करें", key="btn_notes"):
-            with st.spinner("AI नोट्स लिख रहा है..."):
-                prompt = "इस पूरे लेक्चर के हर एक टॉपिक, सब-टॉपिक, डेफिनिशन, और टीचर द्वारा बताए गए हर महत्वपूर्ण पॉइंट के डिटेल्ड, स्ट्रक्चर्ड बुलेट-पॉइंट नोट्स बनाओ। कोई भी कॉन्सेप्ट छूटना नहीं चाहिए।"
-                notes = analyze_lecture(st.session_state['transcript'], prompt, api_key)
-                st.session_state['notes'] = notes
+            with st.spinner("AI पूरे लेक्चर को देखकर नोट्स लिख रहा है (30-50 सेकंड लग सकते हैं)..."):
+                try:
+                    prompt = "इस पूरे लेक्चर के हर एक टॉपिक, सब-टॉपिक, डेफिनिशन, और टीचर द्वारा बताए गए हर महत्वपूर्ण पॉइंट के डिटेल्ड, स्ट्रक्चर्ड बुलेट-पॉइंट नोट्स बनाओ। कोई भी कॉन्सेप्ट छूटना नहीं चाहिए।"
+                    notes = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    st.session_state['notes'] = notes
+                except Exception as e:
+                    st.error(f"एरर आया: {e}")
         
         if 'notes' in st.session_state:
             st.markdown(st.session_state['notes'])
@@ -93,9 +91,12 @@ if 'transcript' in st.session_state:
         st.subheader("सभी फॉर्मूले, शॉर्टकट्स और अपवाद (Exceptions)")
         if st.button("फॉर्मूला शीट बनाएं", key="btn_formulas"):
             with st.spinner("सभी ट्रिक्स और फॉर्मूले निकाले जा रहे हैं..."):
-                prompt = "इस लेक्चर में बताए गए सभी फॉर्मूले, शॉर्टकट ट्रिक्स, याद रखने वाली बातें, और खासकर सभी Exceptions (अपवाद) की एक अलग और साफ लिस्ट बनाओ।"
-                formulas = analyze_lecture(st.session_state['transcript'], prompt, api_key)
-                st.session_state['formulas'] = formulas
+                try:
+                    prompt = "इस लेक्चर में बताए गए सभी फॉर्मूले, शॉर्टकट ट्रिक्स, याद रखने वाली बातें, और खासकर सभी Exceptions (अपवाद) की एक अलग और साफ लिस्ट बनाओ।"
+                    formulas = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    st.session_state['formulas'] = formulas
+                except Exception as e:
+                    st.error(f"एरर आया: {e}")
                 
         if 'formulas' in st.session_state:
             st.markdown(st.session_state['formulas'])
@@ -104,19 +105,25 @@ if 'transcript' in st.session_state:
         st.subheader("लेक्चर पर आधारित टेस्ट (Active Recall)")
         if st.button("15 कठिन MCQs बनाएं", key="btn_quiz"):
             with st.spinner("टेस्ट तैयार हो रहा है..."):
-                prompt = "इस लेक्चर के सबसे महत्वपूर्ण कॉन्सेप्ट्स पर आधारित 15 कठिन और एग्जाम-लेवल Multiple Choice Questions (MCQs) बनाओ। हर सवाल के बाद उसका सही जवाब और छोटा कारण (Explanation) भी लिखो।"
-                quiz = analyze_lecture(st.session_state['transcript'], prompt, api_key)
-                st.session_state['quiz'] = quiz
+                try:
+                    prompt = "इस लेक्चर के सबसे महत्वपूर्ण कॉन्सेप्ट्स पर आधारित 15 कठिन और एग्जाम-लेवल Multiple Choice Questions (MCQs) बनाओ। हर सवाल के बाद उसका सही जवाब और छोटा कारण (Explanation) भी लिखो।"
+                    quiz = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    st.session_state['quiz'] = quiz
+                except Exception as e:
+                    st.error(f"एरर आया: {e}")
                 
         if 'quiz' in st.session_state:
             st.markdown(st.session_state['quiz'])
 
     with tab4:
         st.subheader("इस लेक्चर से जुड़ा कोई भी डाउट पूछें")
-        user_doubt = st.text_input("अपना सवाल लिखें (जैसे: 'सर ने वो वाला अपवाद क्यों बताया था?'):")
+        user_doubt = st.text_input("अपना सवाल लिखें:")
         if st.button("जवाब पूछें", key="btn_doubt"):
             if user_doubt:
                 with st.spinner("टीचर जवाब सोच रहे हैं..."):
-                    prompt = f"लेक्चर के आधार पर छात्र के इस डाउट को बहुत सरल भाषा और उदाहरण के साथ समझाओ: {user_doubt}"
-                    answer = analyze_lecture(st.session_state['transcript'], prompt, api_key)
-                    st.info(answer)
+                    try:
+                        prompt = f"इस वीडियो लेक्चर के आधार पर छात्र के इस डाउट को बहुत सरल भाषा और उदाहरण के साथ समझाओ: {user_doubt}"
+                        answer = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                        st.info(answer)
+                    except Exception as e:
+                        st.error(f"एरर आया: {e}")
