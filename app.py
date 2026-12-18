@@ -21,11 +21,12 @@ else:
 def clean_youtube_url(url):
     match = re.search(r'(?:v=|\/|youtu\.be\/|live\/|shorts\/)([0-9A-Za-z_-]{11})', url)
     if match:
-        return "https://youtube.com" + match.group(1)
+        vid_id = match.group(1)
+        return "https://youtube.com" + "watch?v=" + vid_id
     return None
 
-# सीधे YouTube URL से Gemini द्वारा लेक्चर निचोड़ने का फंक्शन
-def analyze_youtube_directly(clean_url, task_prompt, api_key):
+# सीधे YouTube URL से Gemini द्वारा लेक्चर निचोड़ने का फंक्शन (Video Clipping सपोर्ट के साथ)
+def analyze_youtube_directly(clean_url, task_prompt, api_key, start_sec=None, end_sec=None):
     client = genai.Client(api_key=api_key)
     
     full_prompt = f"""
@@ -35,21 +36,54 @@ def analyze_youtube_directly(clean_url, task_prompt, api_key):
     निर्देश: {task_prompt}
     """
     
+    # अगर बड़ा लेक्चर है तो समय सीमा (offset) सेट करें
+    if start_sec is not None and end_sec is not None:
+        video_part = types.Part(
+            file_data=types.FileData(file_uri=clean_url),
+            video_metadata=types.VideoMetadata(
+                start_offset=f"{start_sec}s",
+                end_offset=f"{end_sec}s"
+            )
+        )
+    else:
+        video_part = types.Part(
+            file_data=types.FileData(file_uri=clean_url)
+        )
+    
     response = client.models.generate_content(
-        model='gemini-3.5-flash-lite',
+        model='gemini-3.8-flash',
         contents=types.Content(
-            parts=[
-                types.Part(
-                    file_data=types.FileData(file_uri=clean_url)
-                ),
-                types.Part(text=full_prompt)
-            ]
+            parts=[video_part, types.Part(text=full_prompt)]
         )
     )
     return response.text
 
 # मुख्य स्क्रीन इनपुट
 youtube_url = st.text_input("🔗 YouTube लेक्चर का लिंक यहाँ पेस्ट करें:")
+
+# लंबे लेक्चर के लिए हिस्सा चुनने का विकल्प
+lecture_part = st.selectbox(
+    "⏱️ लेक्चर की लंबाई चुनें (अगर 2 घंटे से लंबा है तो हिस्सा चुनें ताकि 400 एरर न आए):",
+    [
+        "पूरा लेक्चर एक साथ (2 घंटे तक के वीडियो के लिए)",
+        "हिस्सा 1: शुरुआत से 2 घंटे तक (0:00 - 2:00)",
+        "हिस्सा 2: 2 से 4 घंटे तक (2:00 - 4:00)",
+        "हिस्सा 3: 4 से 6 घंटे तक (4:00 - 6:00)",
+        "हिस्सा 4: 6 से 8 घंटे तक (6:00 - 8:00)",
+        "हिस्सा 5: 8 से 10 घंटे तक (8:00 - 10:00)"
+    ]
+)
+
+# समय को सेकंड में बदलने का हिसाब
+time_map = {
+    "पूरा लेक्चर एक साथ (2 घंटे तक के वीडियो के लिए)": (None, None),
+    "हिस्सा 1: शुरुआत से 2 घंटे तक (0:00 - 2:00)": (0, 7200),
+    "हिस्सा 2: 2 से 4 घंटे तक (2:00 - 4:00)": (7200, 14400),
+    "हिस्सा 3: 4 से 6 घंटे तक (4:00 - 6:00)": (14400, 21600),
+    "हिस्सा 4: 6 से 8 घंटे तक (6:00 - 8:00)": (21600, 28800),
+    "हिस्सा 5: 8 से 10 घंटे तक (8:00 - 10:00)": (28800, 36000)
+}
+start_s, end_s = time_map[lecture_part]
 
 if st.button("🚀 लेक्चर को निचोड़ें (Extract All Details)", type="primary"):
     if not api_key:
@@ -62,7 +96,9 @@ if st.button("🚀 लेक्चर को निचोड़ें (Extract A
             st.error("❌ यह सही YouTube लिंक नहीं लग रहा है। कृपया दोबारा चेक करें।")
         else:
             st.session_state['clean_url'] = clean_url
-            st.success("✅ वीडियो लिंक तैयार है! अब नीचे दिए गए किसी भी बटन पर क्लिक करके नोट्स, ट्रिक्स या क्विज़ निकालें।")
+            st.session_state['start_s'] = start_s
+            st.session_state['end_s'] = end_s
+            st.success(f"✅ लिंक सेट हो गया ({clean_url})! अब नीचे किसी भी बटन पर क्लिक करें।")
 
 # अगर लिंक सेट हो गया है, तो 4 टैब्स दिखाएं
 if 'clean_url' in st.session_state:
@@ -76,10 +112,13 @@ if 'clean_url' in st.session_state:
     with tab1:
         st.subheader("पूरे लेक्चर के विस्तृत नोट्स")
         if st.button("नोट्स जनरेट करें", key="btn_notes"):
-            with st.spinner("AI पूरे लेक्चर को देखकर नोट्स लिख रहा है (30-50 सेकंड लग सकते हैं)..."):
+            with st.spinner("AI लेक्चर को देखकर और सुनकर नोट्स लिख रहा है (30-50 सेकंड लग सकते हैं)..."):
                 try:
-                    prompt = "इस पूरे लेक्चर के हर एक टॉपिक, सब-टॉपिक, डेफिनिशन, और टीचर द्वारा बताए गए हर महत्वपूर्ण पॉइंट के डिटेल्ड, स्ट्रक्चर्ड बुलेट-पॉइंट नोट्स बनाओ। कोई भी कॉन्सेप्ट छूटना नहीं चाहिए।"
-                    notes = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    prompt = "इस लेक्चर के हिस्से के हर एक टॉपिक, सब-टॉपिक, डेफिनिशन, और टीचर द्वारा बताए गए हर महत्वपूर्ण पॉइंट के डिटेल्ड, स्ट्रक्चर्ड बुलेट-पॉइंट नोट्स बनाओ। कोई भी कॉन्सेप्ट छूटना नहीं चाहिए।"
+                    notes = analyze_youtube_directly(
+                        st.session_state['clean_url'], prompt, api_key,
+                        st.session_state['start_s'], st.session_state['end_s']
+                    )
                     st.session_state['notes'] = notes
                 except Exception as e:
                     st.error(f"एरर आया: {e}")
@@ -94,7 +133,10 @@ if 'clean_url' in st.session_state:
             with st.spinner("सभी ट्रिक्स और फॉर्मूले निकाले जा रहे हैं..."):
                 try:
                     prompt = "इस लेक्चर में बताए गए सभी फॉर्मूले, शॉर्टकट ट्रिक्स, याद रखने वाली बातें, और खासकर सभी Exceptions (अपवाद) की एक अलग और साफ लिस्ट बनाओ।"
-                    formulas = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    formulas = analyze_youtube_directly(
+                        st.session_state['clean_url'], prompt, api_key,
+                        st.session_state['start_s'], st.session_state['end_s']
+                    )
                     st.session_state['formulas'] = formulas
                 except Exception as e:
                     st.error(f"एरर आया: {e}")
@@ -108,7 +150,10 @@ if 'clean_url' in st.session_state:
             with st.spinner("टेस्ट तैयार हो रहा है..."):
                 try:
                     prompt = "इस लेक्चर के सबसे महत्वपूर्ण कॉन्सेप्ट्स पर आधारित 15 कठिन और एग्जाम-लेवल Multiple Choice Questions (MCQs) बनाओ। हर सवाल के बाद उसका सही जवाब और छोटा कारण (Explanation) भी लिखो।"
-                    quiz = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                    quiz = analyze_youtube_directly(
+                        st.session_state['clean_url'], prompt, api_key,
+                        st.session_state['start_s'], st.session_state['end_s']
+                    )
                     st.session_state['quiz'] = quiz
                 except Exception as e:
                     st.error(f"एरर आया: {e}")
@@ -124,8 +169,11 @@ if 'clean_url' in st.session_state:
                 with st.spinner("टीचर जवाब सोच रहे हैं..."):
                     try:
                         prompt = f"इस वीडियो लेक्चर के आधार पर छात्र के इस डाउट को बहुत सरल भाषा और उदाहरण के साथ समझाओ: {user_doubt}"
-                        answer = analyze_youtube_directly(st.session_state['clean_url'], prompt, api_key)
+                        answer = analyze_youtube_directly(
+                            st.session_state['clean_url'], prompt, api_key,
+                            st.session_state['start_s'], st.session_state['end_s']
+                        )
                         st.info(answer)
                     except Exception as e:
                         st.error(f"एरर आया: {e}")
-                
+                        
